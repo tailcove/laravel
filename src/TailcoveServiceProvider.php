@@ -18,6 +18,7 @@ use Tailcove\Laravel\Listeners\FlushLogBuffers;
 use Tailcove\Laravel\Listeners\LogFailedJob;
 use Tailcove\Laravel\Listeners\LogScheduleTaskFailure;
 use Tailcove\Laravel\Listeners\LogSlowQueries;
+use Tailcove\Laravel\Support\Flag;
 use Tailcove\Laravel\Support\RequestId;
 
 class TailcoveServiceProvider extends ServiceProvider
@@ -70,6 +71,8 @@ class TailcoveServiceProvider extends ServiceProvider
                 queueConnection: $config['queue'] ?? $tailcove['queue'],
                 httpTimeout: $config['timeout'] ?? $tailcove['timeout'],
                 level: $config['level'] ?? $tailcove['level'] ?? 'debug',
+                maskSecrets: Flag::parse($config['mask_secrets'] ?? $tailcove['mask_secrets'] ?? true, true),
+                secretKeys: Flag::list($config['secret_keys'] ?? $tailcove['secret_keys'] ?? []),
             );
 
             $handler->pushProcessor(new ContextProcessor(
@@ -116,6 +119,7 @@ class TailcoveServiceProvider extends ServiceProvider
         if ($integrations['slow_queries']['enabled'] ?? false) {
             Event::listen(QueryExecuted::class, new LogSlowQueries(
                 $integrations['slow_queries']['threshold_ms'] ?? 500,
+                Flag::parse($integrations['slow_queries']['bindings'] ?? false, false),
             ));
         }
 

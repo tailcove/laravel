@@ -107,3 +107,37 @@ function record(string $message, array $context = []): LogRecord
         context: $context,
     );
 }
+
+/**
+ * The JSON body of a request captured by acceptOneRequest().
+ *
+ * @return list<array<string, mixed>>
+ */
+function tailcovePayload(string $request): array
+{
+    [, $body] = explode("\r\n\r\n", $request, 2);
+
+    return json_decode($body, true);
+}
+
+/**
+ * Runs $callback with PHP's error_log() pointed at a temp file and returns
+ * what was written there, so tests can check what the package reported
+ * without the output landing in the test run.
+ */
+function captureErrorLog(callable $callback): string
+{
+    $file = tempnam(sys_get_temp_dir(), 'tailcove-log');
+    $previous = ini_set('error_log', $file);
+
+    try {
+        $callback();
+    } finally {
+        ini_set('error_log', $previous === false ? '' : $previous);
+    }
+
+    $written = (string) file_get_contents($file);
+    unlink($file);
+
+    return $written;
+}
