@@ -20,6 +20,15 @@ use Throwable;
  */
 final class ContextProcessor
 {
+    /**
+     * The `extra` fields this processor adds. TailcoveHandler doesn't run
+     * secret masking over them: they're the package's own values, not
+     * something the app passed in.
+     *
+     * @var list<string>
+     */
+    public const GENERATED_FIELDS = ['environment', 'hostname', 'user_id', 'request_id'];
+
     public function __construct(
         private readonly Application $app,
         private readonly int $exceptionTraceLimit = 10,

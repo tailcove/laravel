@@ -82,8 +82,11 @@ Every option lives in `config/tailcove.php` and can be set with an environment v
 | `TAILCOVE_QUEUE_CONNECTION` | — | Queue connection to use when `TAILCOVE_DISPATCH=queue`. |
 | `TAILCOVE_HTTP_TIMEOUT` | `2.0` | Seconds a delivery attempt may take before giving up. |
 | `TAILCOVE_EXCEPTION_TRACE_LIMIT` | `10` | Most stack frames kept when an exception is logged. |
+| `TAILCOVE_MASK_SECRETS` | `true` | Mask passwords, tokens and keys before a line leaves your server. See [Secret masking](#secret-masking). |
+| `TAILCOVE_SECRET_KEYS` | — | Extra key names to mask, comma separated. |
 | `TAILCOVE_LOG_SLOW_QUERIES` | `false` | Log slow queries. See [Extras](#extras). |
 | `TAILCOVE_SLOW_QUERY_THRESHOLD_MS` | `500` | How slow a query must be to be logged. |
+| `TAILCOVE_SLOW_QUERY_BINDINGS` | `false` | Send the slow query's bindings too. |
 | `TAILCOVE_LOG_FAILED_JOBS` | `false` | Log failed queue jobs. |
 | `TAILCOVE_LOG_SCHEDULE_FAILURES` | `false` | Log failed scheduled tasks. |
 
@@ -108,6 +111,44 @@ When a line's context has an `exception` key, as with `report($e)` or `Log::erro
     'trace' => ['#0 /app/...', '#1 /app/...'],  // up to TAILCOVE_EXCEPTION_TRACE_LIMIT frames
 ],
 ```
+
+## Secret masking
+
+Secrets are masked in your app, before a line is buffered, so they never cross the network. It's on by default and covers the message, the context, fields added by your own Monolog processors and any logged exception (its message and trace).
+
+- A context key that names a secret has its whole value replaced with `[redacted]`. That's `password`, `pwd`, `passphrase`, `auth`, `jwt`, `dsn`, `cookies`, `credentials` and anything ending in `password`, `secret`, `token`, `api_key`, `private_key`, `access_key`, `authorization`, `cookie` or `signature`. Case, `-`, `_`, `.` and spaces are ignored, so `DB_PASSWORD`, `x-api-key` and `apiKey` all match. `max_tokens`, `token_count` and `password_changed_at` don't. A `null` or `true`/`false` value is left alone, so `has_password => true` still tells you something.
+- In text, the value after such a key becomes `[redacted]`: `?token=abc123`, `db_password=hunter2`, `"password": "hunter 2"`, `Authorization: Bearer abc`. A colon in plain prose doesn't count, so `password: too short` stays as written.
+- Keys you can recognise by their shape become `[key]` wherever they appear: JWTs, AWS access key ids, Stripe secret and webhook keys, GitHub, Slack and Google API tokens, and whole `-----BEGIN ... PRIVATE KEY-----` blocks. Stripe `pk_` keys and public keys stay.
+
+The fields the package adds itself (`environment`, `hostname`, `user_id`, `request_id`) aren't touched. If masking ever fails on a line, the line is still sent, but with the message `[redacted: masking failed]` and no context, never unmasked.
+
+To add your own key names, list them in `.env` or in `secret_keys` in `config/tailcove.php`. They match whole names, with the same case and separator rules:
+
+```env
+TAILCOVE_SECRET_KEYS=customer_ssn,iban
+```
+
+To turn masking off, set `TAILCOVE_MASK_SECRETS` to `false`, `0`, `off` or `no`. Any other value, a typo included, keeps it on. You can also set `mask_secrets` or `secret_keys` on a single channel in `config/logging.php`.
+
+### Changing or dropping lines yourself
+
+Closures can't live in a cached config file, so the hook is registered in code, usually in `AppServiceProvider::boot()`. It runs after masking, with the entry that's about to be queued (`message`, `level`, `context`, `host`, `ts`). Return the entry, changed or not, or `null` to drop it:
+
+```php
+use Tailcove\Laravel\Tailcove;
+
+Tailcove::beforeSend(function (array $entry): ?array {
+    if (str_starts_with($entry['message'], 'GET /health')) {
+        return null;
+    }
+
+    unset($entry['context']['customer_email']);
+
+    return $entry;
+});
+```
+
+The hook runs even with masking off. If it throws or returns anything other than an array or `null`, the error goes to `error_log()` and the masked entry is sent as it was, so a bug in the hook never costs you a line or breaks the request. `Tailcove::beforeSend(null)` removes it.
 
 ## Sending modes
 
@@ -139,9 +180,17 @@ TAILCOVE_LOG_SCHEDULE_FAILURES=true
 
 | Setting | What is logged |
 |---|---|
-| Slow queries | Queries at or above the threshold, with `sql`, `bindings`, `time_ms` and `connection`. |
+| Slow queries | Queries at or above the threshold, with `sql`, `time_ms` and `connection`. |
 | Failed queue jobs | Each `JobFailed` event, with the job name, connection and the exception. |
 | Scheduled task failures | Each `ScheduledTaskFailed` event, with the command and the exception. |
+
+Slow queries no longer include their `bindings` by default (earlier versions sent them). Bindings are the real values in the query, which often means emails, tokens and password hashes. If you want them, turn them on. They still go through secret masking, but masking only catches values it can recognise, and a bare email or password hash in a binding list has no key name next to it:
+
+```env
+TAILCOVE_SLOW_QUERY_BINDINGS=true
+```
+
+Only `true`, `1`, `on` or `yes` turn it on.
 
 ## When delivery fails
 

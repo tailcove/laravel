@@ -7,15 +7,16 @@ use Monolog\Level;
 use Monolog\LogRecord;
 use RuntimeException;
 use Tailcove\Laravel\Jobs\SendLogBatch;
+use Tailcove\Laravel\Support\SecretMasker;
 use Throwable;
 use WeakMap;
 
 /**
  * Batches log records and sends them to a Tailcove source's ingest
  * endpoint — up to `batch_size` lines or `batch_seconds`, whichever comes
- * first, per the log-ingestion skill. Never lets a logging failure
- * propagate into the host app: every failure is swallowed and falls back
- * to PHP's own error_log().
+ * first. Secrets are masked before a record is buffered, so they never
+ * leave the process. Never lets a logging failure propagate into the host
+ * app: every failure is swallowed and falls back to PHP's own error_log().
  */
 class TailcoveHandler extends AbstractProcessingHandler
 {
@@ -25,6 +26,8 @@ class TailcoveHandler extends AbstractProcessingHandler
     private ?float $batchStartedAt = null;
 
     private bool $shutdownRegistered = false;
+
+    private readonly ?SecretMasker $masker;
 
     /**
      * Every live handler, so long-running processes (queue workers, Octane)
@@ -37,6 +40,7 @@ class TailcoveHandler extends AbstractProcessingHandler
 
     /**
      * @param  int|string|Level  $level
+     * @param  iterable<mixed>  $secretKeys  extra key names to mask, on top of the built-in list
      */
     public function __construct(
         private readonly string $endpoint,
@@ -48,8 +52,12 @@ class TailcoveHandler extends AbstractProcessingHandler
         private readonly float $httpTimeout = 2.0,
         $level = Level::Debug,
         bool $bubble = true,
+        bool $maskSecrets = true,
+        iterable $secretKeys = [],
     ) {
         parent::__construct($level, $bubble);
+
+        $this->masker = $maskSecrets ? new SecretMasker($secretKeys) : null;
 
         self::$instances ??= new WeakMap;
         self::$instances[$this] = true;
@@ -80,7 +88,13 @@ class TailcoveHandler extends AbstractProcessingHandler
         try {
             $this->flushIfBatchExpired();
 
-            $this->buffer[] = $this->normalize($record);
+            $entry = self::applyBeforeSend($this->mask($record, $this->normalize($record)));
+
+            if ($entry === null) {
+                return;
+            }
+
+            $this->buffer[] = $entry;
             $this->batchStartedAt ??= microtime(true);
             $this->registerShutdownFlush();
 
@@ -218,12 +232,93 @@ class TailcoveHandler extends AbstractProcessingHandler
         ];
     }
 
+    /**
+     * Masks the message and everything the app passed in: the context (with
+     * the rendered exception) and any `extra` fields from its own
+     * processors. The fields ContextProcessor generates are left alone. If
+     * masking itself fails, the entry goes out with a placeholder message
+     * and no context rather than unmasked.
+     *
+     * @param  array<string, mixed>  $entry
+     * @return array<string, mixed>
+     */
+    private function mask(LogRecord $record, array $entry): array
+    {
+        if ($this->masker === null) {
+            return $entry;
+        }
+
+        try {
+            $entry['message'] = $this->masker->maskText($entry['message']);
+
+            // A generated field the app's context overrides came from the app, so it's masked like the rest.
+            $generated = array_diff_key(
+                array_intersect_key($record->extra, array_flip(ContextProcessor::GENERATED_FIELDS)),
+                $record->context,
+            );
+            $masked = $this->masker->maskContext(array_diff_key($entry['context'], $generated));
+
+            foreach ($entry['context'] as $key => $value) {
+                $entry['context'][$key] = array_key_exists($key, $generated) ? $value : $masked[$key];
+            }
+        } catch (Throwable $e) {
+            error_log('[tailcove] secret masking failed: '.$e->getMessage());
+
+            $entry['message'] = '[redacted: masking failed]';
+            $entry['context'] = [];
+        }
+
+        return $entry;
+    }
+
+    /**
+     * Runs the Tailcove::beforeSend() hook. Only null drops the entry. A
+     * hook that throws, or returns anything other than an array or null, is
+     * treated as failed: the error is reported and the masked entry goes out
+     * as it was.
+     *
+     * @param  array<string, mixed>  $entry
+     * @return array<string, mixed>|null
+     */
+    private static function applyBeforeSend(array $entry): ?array
+    {
+        $hook = Tailcove::beforeSendHook();
+
+        if ($hook === null) {
+            return $entry;
+        }
+
+        try {
+            $result = $hook($entry);
+        } catch (Throwable $e) {
+            error_log('[tailcove] beforeSend hook failed, sending the entry unchanged: '.$e->getMessage());
+
+            return $entry;
+        }
+
+        if ($result === null || is_array($result)) {
+            return $result;
+        }
+
+        error_log('[tailcove] beforeSend hook failed, sending the entry unchanged: it returned '.get_debug_type($result).', not an array or null');
+
+        return $entry;
+    }
+
     private function fallback(Throwable $exception, LogRecord $record): void
     {
+        $message = $record->message;
+
+        try {
+            $message = $this->masker?->maskText($message) ?? $message;
+        } catch (Throwable) {
+            $message = '[redacted: masking failed]';
+        }
+
         error_log(sprintf(
             '[tailcove] handler failure, falling back to error_log: %s | original message: %s',
             $exception->getMessage(),
-            $record->message,
+            $message,
         ));
     }
 }

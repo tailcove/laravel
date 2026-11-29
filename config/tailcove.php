@@ -92,6 +92,37 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Secret masking
+    |--------------------------------------------------------------------------
+    |
+    | Before a record is buffered, secrets are masked in the message, the
+    | context, the automatic fields and any logged exception: values of keys
+    | like password, token, api_key, authorization and cookie become
+    | "[redacted]", and credentials known by their shape (JWTs, AWS, Stripe,
+    | GitHub, Slack and Google keys, private key blocks) become "[key]".
+    | They never leave your server.
+    |
+    | Only "false", "0", "off" or "no" turn masking off; any other value
+    | keeps it on. `secret_keys` adds your own key names to the list, matched
+    | as whole names with case, "-", "_", "." and spaces ignored
+    | (TAILCOVE_SECRET_KEYS=customer_ssn,iban).
+    |
+    | To change or drop entries yourself, register a hook in a service
+    | provider's boot() method: Tailcove\Laravel\Tailcove::beforeSend(fn
+    | (array $entry) => $entry). It runs after masking; return null to drop
+    | the entry. (A closure can't live here, since config can be cached.)
+    |
+    */
+
+    'mask_secrets' => env('TAILCOVE_MASK_SECRETS', true),
+
+    'secret_keys' => array_values(array_filter(
+        array_map('trim', explode(',', (string) env('TAILCOVE_SECRET_KEYS', ''))),
+        static fn (string $key): bool => $key !== '',
+    )),
+
+    /*
+    |--------------------------------------------------------------------------
     | Optional integrations
     |--------------------------------------------------------------------------
     |
@@ -108,6 +139,9 @@ return [
         'slow_queries' => [
             'enabled' => env('TAILCOVE_LOG_SLOW_QUERIES', false),
             'threshold_ms' => (int) env('TAILCOVE_SLOW_QUERY_THRESHOLD_MS', 500),
+            // Off by default: bindings hold real values (emails, tokens,
+            // password hashes). Only "true", "1", "on" or "yes" turn it on.
+            'bindings' => env('TAILCOVE_SLOW_QUERY_BINDINGS', false),
         ],
 
         'failed_jobs' => [
