@@ -19,6 +19,25 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Console commands
+    |--------------------------------------------------------------------------
+    |
+    | `php artisan tailcove:install` connects the app (it writes these to .env
+    | for you) and `php artisan tailcove:tail` follows your logs from Tailcove
+    | in the terminal. `url` is Tailcove's address, `api_token` an API token
+    | with the logs:read ability (never the ingest token above) and `source`
+    | the source tailcove:tail follows when you don't name one.
+    |
+    */
+
+    'url' => env('TAILCOVE_URL', 'https://tailcove.dev'),
+
+    'api_token' => env('TAILCOVE_API_TOKEN'),
+
+    'source' => env('TAILCOVE_SOURCE'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Enable / minimum level
     |--------------------------------------------------------------------------
     |
