@@ -173,6 +173,13 @@ final class InstallCommand extends Command
                     continue;
                 }
 
+                // Asked too soon: the device flow says wait five seconds longer from now on.
+                if ($e->errorCode === 'slow_down') {
+                    $interval += 5;
+
+                    continue;
+                }
+
                 if ($e->status === 429) {
                     $sleeper->sleep($e->retryAfter ?? $interval);
 
