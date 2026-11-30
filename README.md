@@ -25,6 +25,16 @@ Requires PHP 8.1+ and Laravel 10, 11, 12 or 13. Laravel's package auto-discovery
 
 ## Quick start
 
+The quickest way is one command:
+
+```bash
+php artisan tailcove:install
+```
+
+It shows a code and opens Tailcove in your browser. Check that the page shows the same code and approve: Tailcove creates a source, and the command writes its token to `.env`, adds `tailcove` to `LOG_STACK` and sends a test line you can watch arrive. Already have a source? Pass its ingest token instead: `php artisan tailcove:install --token=your-source-ingest-token`.
+
+To set it up by hand:
+
 **1. Get a token.** Create a source in your [Tailcove dashboard](https://tailcove.dev) and copy its ingest token. It is shown only once, so save it straight into your `.env`.
 
 **2. Add two lines to `.env`.**
@@ -34,7 +44,7 @@ TAILCOVE_TOKEN=your-source-ingest-token
 LOG_STACK=single,tailcove
 ```
 
-**3. Add the channel to `config/logging.php`.**
+**3. Optionally, add the channel to `config/logging.php`.** The package registers a `tailcove` channel when your app has none, so this is only needed to change its settings there.
 
 ```php
 'channels' => [
@@ -60,6 +70,19 @@ Never put `single,tailcove` in `LOG_CHANNEL`. Laravel reads it as one channel na
 
 That's it. `Log::info(...)`, `Log::error(...)` and any exception you report now appear in Tailcove search and live tail within a couple of seconds.
 
+## Follow your logs in the terminal
+
+`php artisan tailcove:tail` streams your source's lines from Tailcove, from every server and queue worker at once, the way `php artisan pail` does for the machine it runs on:
+
+```bash
+php artisan tailcove:tail
+php artisan tailcove:tail --level=error
+php artisan tailcove:tail shop-production --user=42 --since=10m
+php artisan tailcove:tail --query='status>=500 OR timeout'
+```
+
+It needs `TAILCOVE_API_TOKEN`, an API token with the `logs:read` ability. `tailcove:install` creates one; you can also make one under Settings → API tokens. `--filter` matches text in the message, `--query` takes Tailcove's [query language](https://tailcove.dev/docs/query-language), `--since` starts further back (`30s`, `5m`, `1h`) and `--once` prints what matches and stops. It checks for new lines every two seconds.
+
 ## Configuration
 
 Publish the config file if you want to edit it:
@@ -74,6 +97,9 @@ Every option lives in `config/tailcove.php` and can be set with an environment v
 |---|---|---|
 | `TAILCOVE_TOKEN` | — | Your source's ingest token. **Required.** Never commit it. |
 | `TAILCOVE_ENDPOINT` | `https://ingest.tailcove.dev/api/v1/logs` | The ingest URL. Only change this if you self-host. |
+| `TAILCOVE_API_TOKEN` | — | An API token with `logs:read`, for `php artisan tailcove:tail`. Not the ingest token. |
+| `TAILCOVE_SOURCE` | — | The source `tailcove:tail` follows when you don't name one. |
+| `TAILCOVE_URL` | `https://tailcove.dev` | Tailcove's address, for the console commands. Only change this if you self-host. |
 | `TAILCOVE_ENABLED` | `true` | Set `false` to keep the channel registered but silent. |
 | `TAILCOVE_LEVEL` | `debug` | Lowest Monolog level the handler processes. |
 | `TAILCOVE_BATCH_SIZE` | `50` | Send once this many records are buffered. |

@@ -14,6 +14,12 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Monolog\Handler\NullHandler;
 use Monolog\Logger;
+use Tailcove\Laravel\Console\Http\CurlTransport;
+use Tailcove\Laravel\Console\Http\Transport;
+use Tailcove\Laravel\Console\InstallCommand;
+use Tailcove\Laravel\Console\Sleeper;
+use Tailcove\Laravel\Console\SystemSleeper;
+use Tailcove\Laravel\Console\TailCommand;
 use Tailcove\Laravel\Listeners\FlushLogBuffers;
 use Tailcove\Laravel\Listeners\LogFailedJob;
 use Tailcove\Laravel\Listeners\LogScheduleTaskFailure;
@@ -38,6 +44,17 @@ class TailcoveServiceProvider extends ServiceProvider
     {
         $this->mergeConfigFrom(__DIR__.'/../config/tailcove.php', 'tailcove');
 
+        // A `tailcove` log channel for apps that never added one to config/logging.php (or have no logging.php at all, as
+        // since Laravel 11): then LOG_STACK=single,tailcove is all it takes. An app's own channel definition wins.
+        $config = $this->app['config'];
+
+        if (! $config->has('logging.channels.tailcove')) {
+            $config->set('logging.channels.tailcove', ['driver' => 'tailcove']);
+        }
+
+        $this->app->bindIf(Transport::class, CurlTransport::class);
+        $this->app->bindIf(Sleeper::class, SystemSleeper::class);
+
         $this->app->scoped(RequestId::class, function ($app) {
             $header = $app->bound('request') ? $app['request']->header('X-Request-Id') : null;
 
@@ -51,6 +68,8 @@ class TailcoveServiceProvider extends ServiceProvider
             $this->publishes([
                 __DIR__.'/../config/tailcove.php' => config_path('tailcove.php'),
             ], 'tailcove-config');
+
+            $this->commands([InstallCommand::class, TailCommand::class]);
         }
 
         // Add 'tailcove' to config/logging.php's channels (driver =>
