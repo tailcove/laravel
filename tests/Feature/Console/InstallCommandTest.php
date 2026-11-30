@@ -43,28 +43,28 @@ function approvedConnection(array $overrides = []): array
 function scriptConnection(FakeTransport $transport, array ...$collectAnswers): void
 {
     $transport
-        ->on('POST', '/api/cli/connect', FakeTransport::json(201, [
+        ->on('POST', '/api/v1/cli/device', FakeTransport::json(200, [
             'device_code' => str_repeat('d', 64),
             'user_code' => 'BCDF-GHJK',
-            'verification_uri' => 'https://tailcove.dev/cli/connect',
-            'verification_uri_complete' => 'https://tailcove.dev/cli/connect?code=BCDF-GHJK',
+            'verification_uri' => 'https://tailcove.dev/cli/activate',
+            'verification_uri_complete' => 'https://tailcove.dev/cli/activate?code=BCDF-GHJK',
             'expires_in' => 600,
             'interval' => 2,
         ]))
-        ->on('POST', '/api/cli/connect/token', ...$collectAnswers)
+        ->on('POST', '/api/v1/cli/token', ...$collectAnswers)
         ->on('POST', '/api/v1/logs', FakeTransport::json(202, ['accepted' => 1]));
 }
 
 it('connects in the browser, writes .env and sends a test line', function () {
     scriptConnection(
         $this->transport,
-        FakeTransport::json(400, ['error' => ['code' => 'authorization_pending', 'message' => 'Waiting.']]),
+        FakeTransport::json(400, ['error' => 'authorization_pending', 'error_description' => 'Waiting.']),
         FakeTransport::json(200, approvedConnection()),
     );
 
     $this->artisan('tailcove:install', ['--no-browser' => true])
         ->expectsOutputToContain('check that it shows BCDF-GHJK:')
-        ->expectsOutputToContain('  https://tailcove.dev/cli/connect?code=BCDF-GHJK')
+        ->expectsOutputToContain('  https://tailcove.dev/cli/activate?code=BCDF-GHJK')
         ->expectsOutputToContain('php artisan tailcove:tail')
         ->assertSuccessful();
 
@@ -76,13 +76,14 @@ it('connects in the browser, writes .env and sends a test line', function () {
         ->toContain("TAILCOVE_SOURCE=src_01jbx5q8k7m3n2p4r6s8t0v1w3\n")
         ->not->toContain('TAILCOVE_ENDPOINT');
 
-    $start = $this->transport->requestsTo('/api/cli/connect')[0];
-    expect($start['url'])->toBe('https://tailcove.dev/api/cli/connect')
-        ->and($start['body']['app'])->toBe(config('app.name'))
-        ->and($start['body'])->toHaveKeys(['environment', 'host', 'package']);
+    $start = $this->transport->requestsTo('/api/v1/cli/device')[0];
+    expect($start['url'])->toBe('https://tailcove.dev/api/v1/cli/device')
+        ->and($start['body']['purpose'])->toBe('install')
+        ->and($start['body']['client']['app'])->toBe(config('app.name'))
+        ->and($start['body']['client'])->toHaveKeys(['environment', 'host', 'package']);
 
-    expect($this->transport->requestsTo('/api/cli/connect/token'))->toHaveCount(2)
-        ->and($this->transport->requestsTo('/api/cli/connect/token')[0]['body'])->toBe(['device_code' => str_repeat('d', 64)]);
+    expect($this->transport->requestsTo('/api/v1/cli/token'))->toHaveCount(2)
+        ->and($this->transport->requestsTo('/api/v1/cli/token')[0]['body'])->toBe(['device_code' => str_repeat('d', 64)]);
 
     $testLine = $this->transport->requestsTo('/api/v1/logs')[0];
     expect($testLine['url'])->toBe('https://ingest.tailcove.dev/api/v1/logs')
@@ -92,7 +93,7 @@ it('connects in the browser, writes .env and sends a test line', function () {
 });
 
 it('changes nothing when the connection is declined in the browser', function () {
-    scriptConnection($this->transport, FakeTransport::json(400, ['error' => ['code' => 'access_denied', 'message' => 'Declined.']]));
+    scriptConnection($this->transport, FakeTransport::json(400, ['error' => 'access_denied', 'error_description' => 'Declined.']));
 
     $this->artisan('tailcove:install', ['--no-browser' => true])
         ->expectsOutputToContain('declined in the browser')
@@ -102,7 +103,7 @@ it('changes nothing when the connection is declined in the browser', function ()
 });
 
 it('says so when the code expires', function () {
-    scriptConnection($this->transport, FakeTransport::json(400, ['error' => ['code' => 'expired_token', 'message' => 'Expired.']]));
+    scriptConnection($this->transport, FakeTransport::json(400, ['error' => 'expired_token', 'error_description' => 'Expired.']));
 
     $this->artisan('tailcove:install', ['--no-browser' => true])
         ->expectsOutputToContain('The code expired')
@@ -117,7 +118,7 @@ it('uses an ingest token given with --token, without the browser', function () {
         ->assertSuccessful();
 
     expect(installEnv())->toContain("TAILCOVE_TOKEN=given-token\n")->not->toContain('TAILCOVE_API_TOKEN')
-        ->and($this->transport->requestsTo('/api/cli/connect'))->toBe([])
+        ->and($this->transport->requestsTo('/api/v1/cli/device'))->toBe([])
         ->and($this->transport->requestsTo('/api/v1/logs')[0]['headers']['Authorization'])->toBe('Bearer given-token');
 });
 
@@ -158,7 +159,7 @@ it('keeps tailcove once in LOG_STACK and writes a self-hosted endpoint', functio
         ->toContain("LOG_STACK=daily,tailcove\n")
         ->toContain("TAILCOVE_ENDPOINT=https://logs.example.com/api/v1/logs\n")
         ->toContain("TAILCOVE_URL=https://logs.example.com\n")
-        ->and($this->transport->requestsTo('/api/cli/connect')[0]['url'])->toBe('https://logs.example.com/api/cli/connect');
+        ->and($this->transport->requestsTo('/api/v1/cli/device')[0]['url'])->toBe('https://logs.example.com/api/v1/cli/device');
 });
 
 it('reports a test line the ingest endpoint refused, and keeps what it wrote', function () {
@@ -170,4 +171,19 @@ it('reports a test line the ingest endpoint refused, and keeps what it wrote', f
         ->assertSuccessful();
 
     expect(installEnv())->toContain('TAILCOVE_TOKEN=ingest-token-123');
+});
+
+it('waits longer when told to slow down, then collects', function () {
+    scriptConnection(
+        $this->transport,
+        FakeTransport::json(400, ['error' => 'slow_down', 'error_description' => 'Polling too fast.', 'interval' => 7]),
+        FakeTransport::json(200, approvedConnection()),
+    );
+    $sleeper = new FakeSleeper;
+    $this->app->instance(Sleeper::class, $sleeper);
+
+    $this->artisan('tailcove:install', ['--no-browser' => true])->assertSuccessful();
+
+    expect($this->transport->requestsTo('/api/v1/cli/token'))->toHaveCount(2)
+        ->and($sleeper->slept)->toBe([2, 7]);
 });

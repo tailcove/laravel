@@ -21,25 +21,26 @@ final class TailcoveApi
     }
 
     /**
-     * Starts connecting a terminal; a person approves it in the browser.
+     * Starts connecting a terminal with the device flow (RFC 8628) every Tailcove command line uses; a person approves
+     * it in the browser. `install` asks for a new Laravel source and a logs:read token.
      *
      * @param  array<string, ?string>  $client
      * @return array<string, mixed>
      */
     public function startConnection(array $client): array
     {
-        return $this->request('POST', '/api/cli/connect', [], $client);
+        return $this->request('POST', '/api/v1/cli/device', [], ['purpose' => 'install', 'client' => $client]);
     }
 
     /**
-     * The tokens once a person has approved; an ApiException with `authorization_pending`, `access_denied` or
-     * `expired_token` otherwise.
+     * The tokens once a person has approved; an ApiException with `authorization_pending`, `slow_down`,
+     * `access_denied` or `expired_token` otherwise.
      *
      * @return array<string, mixed>
      */
     public function collectConnection(string $deviceCode): array
     {
-        return $this->request('POST', '/api/cli/connect/token', [], ['device_code' => $deviceCode]);
+        return $this->request('POST', '/api/v1/cli/token', [], ['device_code' => $deviceCode]);
     }
 
     /** @return list<array<string, mixed>> */
@@ -123,10 +124,18 @@ final class TailcoveApi
         $decoded = json_decode($response['body'], true);
         $error = is_array($decoded) ? ($decoded['error'] ?? null) : null;
 
-        $code = is_array($error) && is_string($error['code'] ?? null) ? $error['code'] : null;
-        $message = is_array($error) && is_string($error['message'] ?? null)
-            ? $error['message']
-            : (is_array($decoded) && is_string($decoded['message'] ?? null) ? $decoded['message'] : "Tailcove answered {$response['status']}.");
+        // The API's `{"error": {"code", "message"}}`, or the device flow's flat `{"error": "...", "error_description"}`.
+        $code = match (true) {
+            is_string($error) => $error,
+            is_array($error) && is_string($error['code'] ?? null) => $error['code'],
+            default => null,
+        };
+        $message = match (true) {
+            is_array($error) && is_string($error['message'] ?? null) => $error['message'],
+            is_string($decoded['error_description'] ?? null) => $decoded['error_description'],
+            is_string($decoded['message'] ?? null) => $decoded['message'],
+            default => "Tailcove answered {$response['status']}.",
+        };
 
         $retryAfter = isset($response['headers']['retry-after']) && is_numeric($response['headers']['retry-after'])
             ? (int) $response['headers']['retry-after']
