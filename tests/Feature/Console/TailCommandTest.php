@@ -77,8 +77,9 @@ it('follows a source by name, and never prints a line twice across checks', func
         ->on(
             'GET',
             '/api/v1/sources/src_shop/logs',
-            logsPage([logLine('2026-11-30 10:00:01.000', 'info', 'first')]),
-            logsPage([logLine('2026-11-30 10:00:02.000', 'info', 'second'), logLine('2026-11-30 10:00:01.000', 'info', 'first')]),
+            // Lines from the last few seconds, as a live source returns them (older ones leave the window).
+            logsPage([logLine(gmdate('Y-m-d H:i:s', time() - 2).'.000', 'info', 'first')]),
+            logsPage([logLine(gmdate('Y-m-d H:i:s', time() - 1).'.000', 'info', 'second'), logLine(gmdate('Y-m-d H:i:s', time() - 2).'.000', 'info', 'first')]),
         );
     $this->app->instance(Sleeper::class, new FakeSleeper(20000));
 
