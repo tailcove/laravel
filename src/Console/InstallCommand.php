@@ -16,6 +16,10 @@ use Throwable;
  * Connects the app to Tailcove: approve in the browser (a new source and a read-only API token come back to the
  * terminal), or pass an existing source's ingest token with --token. Then .env gets the TAILCOVE_ values and the
  * `tailcove` channel in LOG_STACK, and one test line is sent.
+ *
+ * Run by a coding agent (--no-interaction, or no terminal), it asks nothing, prints no progress dots, can stop
+ * waiting after --wait seconds, treats an app that is already connected as done, and ends with one plain line
+ * that says what happened.
  */
 final class InstallCommand extends Command
 {
@@ -23,7 +27,8 @@ final class InstallCommand extends Command
         {--token= : Use this source ingest token instead of connecting in the browser}
         {--url= : Tailcove\'s address, for a self-hosted install}
         {--no-browser : Print the link instead of opening a browser}
-        {--force : Replace TAILCOVE_ values already in .env}';
+        {--force : Replace TAILCOVE_ values already in .env}
+        {--wait= : Stop waiting for the approval after this many seconds}';
 
     protected $description = 'Connect this app to Tailcove: create a source in the browser, write .env and send a test line';
 
@@ -37,11 +42,19 @@ final class InstallCommand extends Command
             return self::FAILURE;
         }
 
-        if (($env->get('TAILCOVE_TOKEN') ?? '') !== '' && ! $this->option('force')
-            && ! ($this->input->isInteractive() && $this->confirm('This app already has a TAILCOVE_TOKEN. Replace it?', false))) {
-            $this->line('Nothing changed. Run it with --force to replace the token.');
+        if (($env->get('TAILCOVE_TOKEN') ?? '') !== '' && ! $this->option('force')) {
+            // Asked again by an agent: the app is connected already, which is what it wanted.
+            if (! $this->input->isInteractive()) {
+                $this->line('Tailcove: already connected (TAILCOVE_TOKEN is set in .env). Nothing changed; run it with --force to replace the token.');
 
-            return self::FAILURE;
+                return self::SUCCESS;
+            }
+
+            if (! $this->confirm('This app already has a TAILCOVE_TOKEN. Replace it?', false)) {
+                $this->line('Nothing changed. Run it with --force to replace the token.');
+
+                return self::FAILURE;
+            }
         }
 
         $url = rtrim((string) ($this->option('url') ?: config('tailcove.url') ?: 'https://tailcove.dev'), '/');
@@ -53,6 +66,10 @@ final class InstallCommand extends Command
             : $this->connectInBrowser($api, $sleeper);
 
         if ($connection === null) {
+            if (! $this->input->isInteractive()) {
+                $this->line('Tailcove: not connected. Nothing was changed.');
+            }
+
             return self::FAILURE;
         }
 
@@ -118,6 +135,11 @@ final class InstallCommand extends Command
 
         $this->line('  In production, set the same TAILCOVE_ values in your server\'s environment.');
 
+        if (! $this->input->isInteractive()) {
+            $this->newLine();
+            $this->line('Tailcove: connected'.(is_string($connection['source']['name'] ?? null) ? ' to '.$connection['source']['name'] : '').'. .env updated. Test line '.$sent.'.');
+        }
+
         return self::SUCCESS;
     }
 
@@ -153,22 +175,35 @@ final class InstallCommand extends Command
             $this->openBrowser($page);
         }
 
-        $deadline = time() + (int) ($started['expires_in'] ?? 600);
+        $expiresIn = (int) ($started['expires_in'] ?? 600);
+        $wait = is_numeric($this->option('wait')) ? max(1, (int) $this->option('wait')) : $expiresIn;
+        $waitFor = min($wait, $expiresIn);
+        $deadline = time() + $waitFor;
         $interval = max(1, (int) ($started['interval'] ?? 2));
+        $dots = $this->input->isInteractive();
 
-        $this->output->write('  Waiting for you to approve it in the browser');
+        $this->output->write($dots
+            ? '  Waiting for you to approve it in the browser'
+            : '  Waiting up to '.self::duration($waitFor).' for a person to approve it in the browser.');
+
+        if (! $dots) {
+            $this->newLine();
+        }
 
         while (time() < $deadline) {
             $sleeper->sleep($interval);
 
             try {
                 $payload = $api->collectConnection($deviceCode);
-                $this->output->writeln(' <fg=green>approved</>');
+                $this->output->writeln($dots ? ' <fg=green>approved</>' : '  Approved.');
 
                 return $payload;
             } catch (ApiException $e) {
                 if ($e->errorCode === 'authorization_pending') {
-                    $this->output->write('.');
+                    if ($dots) {
+                        $this->output->write('.');
+                    }
+
 
                     continue;
                 }
@@ -196,14 +231,27 @@ final class InstallCommand extends Command
                 return null;
             } catch (Throwable) {
                 // A dropped request while waiting: the next one tries again.
-                $this->output->write('!');
+                if ($dots) {
+                    $this->output->write('!');
+                }
             }
         }
 
         $this->newLine();
-        $this->error('Nobody approved it in time. Run php artisan tailcove:install again.');
+        $this->error($waitFor < $expiresIn
+            ? 'Not approved within '.self::duration($waitFor).'. Run php artisan tailcove:install again once the person is at the browser.'
+            : 'Nobody approved it in time. Run php artisan tailcove:install again.');
 
         return null;
+    }
+
+    private static function duration(int $seconds): string
+    {
+        if ($seconds % 60 === 0) {
+            return ($seconds / 60).' minute'.($seconds === 60 ? '' : 's');
+        }
+
+        return $seconds.' second'.($seconds === 1 ? '' : 's');
     }
 
     /** Adds `tailcove` to LOG_STACK when the app logs through the stack channel; says what it did. */
