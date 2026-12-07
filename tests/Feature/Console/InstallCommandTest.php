@@ -187,3 +187,45 @@ it('waits longer when told to slow down, then collects', function () {
     expect($this->transport->requestsTo('/api/v1/cli/token'))->toHaveCount(2)
         ->and($sleeper->slept)->toBe([2, 7]);
 });
+
+it('runs for a coding agent without questions or progress dots, and ends with one plain line', function () {
+    scriptConnection(
+        $this->transport,
+        FakeTransport::json(400, ['error' => 'authorization_pending', 'error_description' => 'Waiting.']),
+        FakeTransport::json(200, approvedConnection()),
+    );
+
+    $this->artisan('tailcove:install', ['--no-browser' => true, '--no-interaction' => true])
+        ->expectsOutputToContain('https://tailcove.dev/cli/activate?code=BCDF-GHJK')
+        ->expectsOutputToContain('Waiting up to 10 minutes for a person to approve it in the browser.')
+        ->expectsOutputToContain('Approved.')
+        ->expectsOutputToContain('Tailcove: connected to shop-development. .env updated. Test line sent.')
+        ->doesntExpectOutputToContain('Waiting for you to approve it in the browser')
+        ->assertSuccessful();
+
+    expect(installEnv())->toContain("TAILCOVE_TOKEN=ingest-token-123\n");
+});
+
+it('treats an app that is already connected as done when an agent runs it again', function () {
+    file_put_contents($this->envDir.'/.env', "TAILCOVE_TOKEN=old-token\nLOG_STACK=single,tailcove\n");
+
+    $this->artisan('tailcove:install', ['--no-interaction' => true])
+        ->expectsOutputToContain('Tailcove: already connected (TAILCOVE_TOKEN is set in .env). Nothing changed')
+        ->assertSuccessful();
+
+    expect(installEnv())->toContain("TAILCOVE_TOKEN=old-token\n")
+        ->and($this->transport->requestsTo('/api/v1/cli/device'))->toBe([]);
+});
+
+it('stops waiting after --wait seconds and changes nothing', function () {
+    $this->app->instance(Sleeper::class, new FakeSleeper(50_000));
+    scriptConnection($this->transport, FakeTransport::json(400, ['error' => 'authorization_pending', 'error_description' => 'Waiting.']));
+
+    $this->artisan('tailcove:install', ['--no-browser' => true, '--no-interaction' => true, '--wait' => 1])
+        ->expectsOutputToContain('Waiting up to 1 second for')
+        ->expectsOutputToContain('Not approved within 1 second.')
+        ->expectsOutputToContain('Tailcove: not connected. Nothing was changed.')
+        ->assertFailed();
+
+    expect(installEnv())->not->toContain('TAILCOVE_');
+});

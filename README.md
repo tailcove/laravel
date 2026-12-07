@@ -33,6 +33,12 @@ php artisan tailcove:install
 
 It shows a code and opens Tailcove in your browser. Check that the page shows the same code and approve: Tailcove creates a source, and the command writes its token to `.env`, adds `tailcove` to `LOG_STACK` and sends a test line you can watch arrive. Already have a source? Pass its ingest token instead: `php artisan tailcove:install --token=your-source-ingest-token`.
 
+Letting Cursor, Claude Code or Copilot do it? The same command runs without questions when it's given `--no-interaction`: it prints the link for you to approve, prints no progress dots, and ends with one line that starts with `Tailcove:` and says what happened. Running it again on an app that's already connected changes nothing and still succeeds. Add `--wait=110` if the agent's terminal stops commands after two minutes; if it ends before you approve, run it again and approve the new code it prints.
+
+```bash
+php artisan tailcove:install --no-interaction
+```
+
 To set it up by hand:
 
 **1. Get a token.** Create a source in your [Tailcove dashboard](https://tailcove.dev) and copy its ingest token. It is shown only once, so save it straight into your `.env`.
