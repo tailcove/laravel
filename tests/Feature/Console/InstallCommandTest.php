@@ -80,7 +80,8 @@ it('connects in the browser, writes .env and sends a test line', function () {
     expect($start['url'])->toBe('https://tailcove.dev/api/v1/cli/device')
         ->and($start['body']['purpose'])->toBe('install')
         ->and($start['body']['client']['app'])->toBe(config('app.name'))
-        ->and($start['body']['client'])->toHaveKeys(['environment', 'host', 'package']);
+        ->and($start['body']['client'])->toHaveKeys(['environment', 'host', 'package'])
+        ->and($start['body']['client']['unattended'] ?? null)->toBeNull();
 
     expect($this->transport->requestsTo('/api/v1/cli/token'))->toHaveCount(2)
         ->and($this->transport->requestsTo('/api/v1/cli/token')[0]['body'])->toBe(['device_code' => str_repeat('d', 64)]);
@@ -203,7 +204,8 @@ it('runs for a coding agent without questions or progress dots, and ends with on
         ->doesntExpectOutputToContain('Waiting for you to approve it in the browser')
         ->assertSuccessful();
 
-    expect(installEnv())->toContain("TAILCOVE_TOKEN=ingest-token-123\n");
+    expect(installEnv())->toContain("TAILCOVE_TOKEN=ingest-token-123\n")
+        ->and($this->transport->requestsTo('/api/v1/cli/device')[0]['body']['client']['unattended'])->toBe('yes');
 });
 
 it('treats an app that is already connected as done when an agent runs it again', function () {

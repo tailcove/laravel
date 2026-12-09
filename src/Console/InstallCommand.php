@@ -156,6 +156,8 @@ final class InstallCommand extends Command
                 'environment' => (string) $this->laravel->environment(),
                 'host' => gethostname() ?: null,
                 'package' => self::packageVersion(),
+                // Nobody at the terminal: the new source is marked as set up by a coding agent.
+                'unattended' => $this->input->isInteractive() ? null : 'yes',
             ]);
         } catch (Throwable $e) {
             $this->error('Could not start connecting to Tailcove: '.$e->getMessage());
